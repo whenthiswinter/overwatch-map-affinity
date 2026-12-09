@@ -72,8 +72,9 @@ def get(url, params=None, as_json=True):
 
 
 def rate(value):
-    """Rates come back as numbers, or as '--' when there isn't enough data."""
-    return value if isinstance(value, (int, float)) else None
+    """Rates come back as numbers, as '--' when there isn't enough data, or as
+    -1 for a hero with no games yet (Hudson at the Season 6 launch, 2026-12-09)."""
+    return value if isinstance(value, (int, float)) and value >= 0 else None
 
 
 def select_block(page, select_id):

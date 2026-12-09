@@ -100,6 +100,7 @@ MAP_VALID_FROM_SEASON = {
     "paraiso": 4,
     "eichenwalde": 4,
     "busan": 4,
+    "blizzard-world": 6,  # reworked for Season 6 (user, 2026-12-09)
 }
 
 FIRST_SEEN = _state.get("first_seen", {"heroes": {}, "maps": {}})

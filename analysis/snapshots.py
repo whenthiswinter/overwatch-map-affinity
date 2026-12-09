@@ -73,16 +73,26 @@ def latest_per_patch():
     return out
 
 
+def has_rates(rates):
+    """A [win rate, pick rate] cell with real numbers. Missing is None ("--"),
+    and snapshots from before 2026-12-09 may hold Blizzard's -1 placeholder."""
+    return all(v is not None and v >= 0 for v in rates)
+
+
+def heroes_with_data(snapshot):
+    return {hero for s in snapshot["slices"] for hero, rates in s["rates"].items() if has_rates(rates)}
+
+
 def to_slices(snapshot):
     """Per-hero slices shaped like data/raw/*_cache.json entries:
     {season, isMidseason, tier, region, measurements: [{map: {slug}, winRate, pickRate}]}.
-    Overall (all-maps) rates and "--" cells are left out."""
+    Overall (all-maps) rates and cells without numbers are left out."""
     grouped = defaultdict(lambda: defaultdict(list))
     for s in snapshot["slices"]:
         if s["map"] == "all-maps":
             continue
         for hero, (win_rate, pick_rate) in s["rates"].items():
-            if win_rate is None or pick_rate is None:
+            if not has_rates((win_rate, pick_rate)):
                 continue
             grouped[hero][(s["tier"], s["region"])].append({"map": {"slug": s["map"]}, "winRate": win_rate, "pickRate": pick_rate})
 

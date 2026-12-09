@@ -153,12 +153,23 @@ class RosterTests(unittest.TestCase):
         heroes = {"ana": {"name": "Ana", "role": "Support"}, "newbie": {"name": "Newbie", "role": "Tank"}}
         maps = {"dorado": {"name": "Dorado", "mode": "Escort"}, "newmap": {"name": "New Map", "mode": "Push"}}
         prev = snapshot("2026-11-11", season=6)
-        new = snapshot("2026-11-12", patch="S6", season=6, heroes=heroes, maps=maps)
+        new = snapshot("2026-11-12", patch="S6", season=6, heroes=heroes, maps=maps,
+                       rates={"ana": [50.0, 20.0], "newbie": [47.0, 5.0]})
         state, problems = self.run_roster(new, prev)
         self.assertEqual(state["first_seen"], {"heroes": {"newbie": 6}, "maps": {"newmap": 6}})
         self.assertEqual(len(problems), 2)
         _, again = self.run_roster(new, prev, state=state)
         self.assertEqual(again, [])
+
+    def test_hero_listed_without_numbers_is_not_seen_yet(self):
+        # Blizzard listed Hudson with -1 rates while the data was still S5-mid.
+        heroes = {"ana": {"name": "Ana", "role": "Support"}, "hudson": {"name": "Hudson", "role": "Damage"}}
+        prev = snapshot("2026-12-08", patch="S5-mid", mid=True)
+        new = snapshot("2026-12-09", patch="S5-mid", mid=True, heroes=heroes, rates={"ana": [50.0, 20.0], "hudson": [-1, -1]})
+        state, problems = self.run_roster(new, prev)
+        self.assertEqual(state["first_seen"]["heroes"], {})
+        self.assertEqual(problems, [])
+        self.assertEqual(set(snapshots.to_slices(new)), {"ana"})  # the -1 cells aren't data
 
     def test_role_change_is_flagged_as_a_rework(self):
         prev = snapshot("2026-11-11", heroes={"ana": {"name": "Ana", "role": "Damage"}})

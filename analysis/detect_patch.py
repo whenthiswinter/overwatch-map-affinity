@@ -51,7 +51,7 @@ def rates_by_key(snapshot, overall):
         if (s["map"] == "all-maps") != overall:
             continue
         for hero, (wr, pr) in s["rates"].items():
-            if wr is not None and pr is not None:
+            if snapshots.has_rates((wr, pr)):
                 out[(s["region"], s["tier"], s["map"], hero)] = (wr, pr)
     return out
 
@@ -226,8 +226,12 @@ def update_roster(state, newest, paths, notified):
     patch = snapshots.patch_of(newest)
     problems = []
 
+    # Blizzard lists a new hero before the new season's data exists (Hudson
+    # with -1 rates on 2026-12-09, still in S5-mid), so a hero only counts as
+    # seen once it has real numbers; otherwise it lands in the wrong patch.
+    with_data = snapshots.heroes_with_data(newest)
     for hero, info in sorted(newest["heroes"].items()):
-        if hero not in known_heroes and hero not in first_seen["heroes"]:
+        if hero not in known_heroes and hero not in first_seen["heroes"] and hero in with_data:
             first_seen["heroes"][hero] = now
             problems.append(f"- **New hero: {info['name']}** ({info['role']}), first seen in `{patch}`. Shown automatically, marked provisional. "
                             f"Nothing to do unless it's really an existing hero under a new name.")
