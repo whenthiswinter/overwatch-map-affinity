@@ -212,7 +212,7 @@ class KoreaFallbackTests(unittest.TestCase):
             else mock.Mock(side_effect=RuntimeError("HTTP Error 403"))
         with mock.patch.multiple(collect_live, SNAPSHOT_DIR=tmp, log=mock.Mock(), note_run=mock.Mock(),
                                  blizzard_filters=mock.Mock(return_value=("2", {"dorado": {"name": "Dorado", "mode": "Escort"}})),
-                                 collect_blizzard=mock.Mock(return_value=[{"region": "EU", "tier": "MASTER", "map": "dorado", "rates": {"ana": [51.0, 9.0]}}]),
+                                 collect_blizzard=mock.Mock(return_value=([{"region": "EU", "tier": "MASTER", "map": "dorado", "rates": {"ana": [51.0, 9.0]}}], [])),
                                  nexon_rq=mock.Mock(return_value="2"), collect_nexon=nexon,
                                  current_patch=mock.Mock(return_value={"id": "S5-mid", "season": 5, "is_midseason": True})):
             return collect_live.main(), collect_live.collect_blizzard.call_count
@@ -241,3 +241,42 @@ class KoreaFallbackTests(unittest.TestCase):
         self.assertIn("Korea data is behind", detect_patch.korea_stale(state, "2026-11-09", "2026-11-07", notified))
         self.assertIsNone(detect_patch.korea_stale(state, "2026-11-10", "2026-11-07", notified))  # already reported
         self.assertIsNotNone(detect_patch.korea_stale(state, "2026-11-06", None, set()))  # none since the reset
+
+
+class BlizzardGapTests(unittest.TestCase):
+    """Blizzard fails some requests every time (Asia GM Grimsvotn/Midtown at the S6 launch)."""
+
+    def fake_get(self, broken):
+        def get(url, params):
+            if params["map"] in broken:
+                raise RuntimeError("timed out")
+            selected = {k: params[k] for k in ("input", "map", "region", "role", "rq", "tier")}
+            return {"rates": {"selected": selected, "rates": [
+                {"id": f"h{i}", "cells": {"winrate": 50, "pickrate": 5}, "hero": {"name": f"H{i}", "role": "tank"}} for i in range(45)]}}
+        return get
+
+    def run_blizzard(self, broken):
+        import collect_live
+        with mock.patch.multiple(collect_live, get=self.fake_get(broken), log=mock.Mock(), DELAY=0,
+                                 BLIZZARD_REGIONS={"Asia": "ASIA"}, BLIZZARD_TIERS={"Grandmaster": "GRANDMASTER_AND_CHAMPION"}):
+            return collect_live.collect_blizzard("2", ["dorado", "grimsvotn", "midtown"], {})
+
+    def test_a_failing_map_request_is_skipped_and_recorded(self):
+        slices, failed = self.run_blizzard({"grimsvotn"})
+        self.assertEqual([s["map"] for s in slices], ["all-maps", "dorado", "midtown"])
+        self.assertEqual(failed, ["ASIA/GRANDMASTER_AND_CHAMPION/grimsvotn"])
+
+    def test_a_failing_overall_request_still_aborts(self):
+        with self.assertRaises(RuntimeError):
+            self.run_blizzard({"all-maps"})
+
+    def test_missing_slice_comes_from_an_earlier_snapshot_of_the_patch(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(snapshots, "SNAPSHOT_DIR", tmp):
+            old = snapshot("2026-12-10", patch="S6", season=6, rates={"ana": [44.0, 20.0]})
+            new = snapshot("2026-12-11", patch="S6", season=6, rates={"ana": [46.0, 20.0]})
+            new["slices"] = [s for s in new["slices"] if s["map"] != "dorado"]  # Blizzard failed it
+            for s in (old, new):
+                snapshots.save_snapshot(os.path.join(tmp, f"{s['date']}.json.gz"), s)
+            latest = snapshots.latest_per_patch()["S6"]
+        by_map = {s["map"]: s["rates"]["ana"][0] for s in latest["slices"]}
+        self.assertEqual(by_map, {"all-maps": 46.0, "dorado": 44.0})  # newest where present, else the earlier one

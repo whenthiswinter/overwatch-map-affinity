@@ -51,26 +51,25 @@ def latest_per_patch():
     """The newest snapshot of every patch. Snapshots are cumulative since the
     patch started, so only the newest one of each patch may be counted.
 
-    Nexon refuses some GitHub runners, so a snapshot can be saved without
-    Korea. Its Korea slices then come from the newest snapshot of the same
-    patch that has them (cumulative too, so only a day or two behind, and
-    never taken across a patch reset); `korea_date` says which day, or None
-    if the patch has no Korea data yet."""
-    latest, korea = {}, {}
-    for path in snapshot_paths():  # date-sorted
+    A snapshot can be missing slices: Nexon refuses some GitHub runners (all
+    of Korea), and Blizzard fails some requests outright (Asia Grandmaster on
+    Grimsvotn and Midtown at the Season 6 launch). Each (region, tier, map)
+    slice then comes from the newest snapshot of the same patch that has it
+    (cumulative too, so only a little behind, and never taken across a patch
+    reset). `korea_date` is the newest day with Korea data, or None if the
+    patch has none yet."""
+    latest, slices, korea = {}, {}, {}
+    for path in snapshot_paths():  # date-sorted, so newer slices overwrite older ones
         snapshot = load_snapshot(path)
         patch = patch_of(snapshot)
         latest[patch] = snapshot
+        by_key = slices.setdefault(patch, {})
+        for s in snapshot["slices"]:
+            by_key[(s["region"], s["tier"], s["map"])] = s
         if has_korea(snapshot):
-            korea[patch] = snapshot
-    out = {}
-    for patch, snapshot in latest.items():
-        kr = korea.get(patch)
-        if kr is not None and kr is not snapshot:
-            snapshot = {**snapshot, "slices": [s for s in snapshot["slices"] if s["region"] != KOREA]
-                        + [s for s in kr["slices"] if s["region"] == KOREA]}
-        out[patch] = {**snapshot, "korea_date": kr["date"] if kr else None}
-    return out
+            korea[patch] = snapshot["date"]
+    return {patch: {**snapshot, "slices": list(slices[patch].values()), "korea_date": korea.get(patch)}
+            for patch, snapshot in latest.items()}
 
 
 def has_rates(rates):

@@ -46,7 +46,15 @@ ALL_MAPS = "all-maps"
 MIN_HEROES = 40
 MAX_EMPTY_KR_MAPS = 8
 DELAY = 0.4
-RETRIES = 3
+# Blizzard's rates endpoint sometimes stalls on a request (2026-11-25, 12-08),
+# and some fail every time: at the Season 6 launch Asia Grandmaster on
+# Grimsvotn and Midtown hung 60 s and returned an error page, while everything
+# else answered in 0.1 s. So a failing per-map request is skipped and recorded
+# (the builders fill it from an earlier snapshot of the same patch); more than
+# MAX_FAILED_SLICES of them, or any failing all-maps request, still aborts.
+TIMEOUT = 30
+RETRIES = 4
+MAX_FAILED_SLICES = 10
 
 session = requests.Session(impersonate="chrome")
 
@@ -62,13 +70,13 @@ def log(msg):
 def get(url, params=None, as_json=True):
     for attempt in range(1, RETRIES + 1):
         try:
-            res = session.get(url, params=params, timeout=20)
+            res = session.get(url, params=params, timeout=TIMEOUT)
             res.raise_for_status()
             return res.json() if as_json else res.text
         except Exception as exc:
             if attempt == RETRIES:
                 raise RuntimeError(f"{url} {params}: {exc}") from exc
-            time.sleep(3 * attempt)
+            time.sleep(5 * attempt)  # 5, 10, 15 s
 
 
 def rate(value):
@@ -115,12 +123,22 @@ def nexon_rq():
 
 
 def collect_blizzard(rq, map_slugs, heroes):
-    slices = []
+    """(slices, failed): failed lists the per-map requests Blizzard didn't answer."""
+    slices, failed = [], []
     for region, region_code in BLIZZARD_REGIONS.items():
         for tier, tier_code in BLIZZARD_TIERS.items():
             for map_slug in [ALL_MAPS] + map_slugs:
                 params = {"input": "PC", "map": map_slug, "region": region, "role": "All", "rq": rq, "tier": tier}
-                data = get(BLIZZARD_DATA, params)
+                try:
+                    data = get(BLIZZARD_DATA, params)
+                except Exception as exc:
+                    if map_slug == ALL_MAPS:
+                        raise
+                    failed.append(f"{region_code}/{tier_code}/{map_slug}")
+                    log(f"skipped {failed[-1]}: {exc}")
+                    if len(failed) > MAX_FAILED_SLICES:
+                        raise RuntimeError(f"too many failed Blizzard requests: {failed}") from exc
+                    continue
                 selected = data["rates"]["selected"]
                 if any(str(selected.get(k)) != str(v) for k, v in params.items()):
                     raise RuntimeError(f"Blizzard answered {selected} for {params}")
@@ -140,7 +158,7 @@ def collect_blizzard(rq, map_slugs, heroes):
                     })
                 slices.append({"region": region_code, "tier": tier_code, "map": map_slug, "rates": rates})
                 time.sleep(DELAY)
-    return slices
+    return slices, failed
 
 
 def collect_nexon(rq, map_slugs):
@@ -216,7 +234,7 @@ def main():
         bliz_rq, maps = blizzard_filters()
         heroes = {}
         map_slugs = sorted(maps)
-        slices = collect_blizzard(bliz_rq, map_slugs, heroes)
+        slices, bliz_failed = collect_blizzard(bliz_rq, map_slugs, heroes)
     except Exception as exc:
         log(f"FAILED: {exc}")
         note_run("failed")
@@ -231,7 +249,7 @@ def main():
         "patch": patch["id"],
         "season": patch["season"],
         "is_midseason": patch["is_midseason"],
-        "sources": {"blizzard": {"rq": bliz_rq}, "nexon": nexon},
+        "sources": {"blizzard": {"rq": bliz_rq, "failed": bliz_failed}, "nexon": nexon},
         "heroes": heroes,
         "maps": maps,
         "slices": slices,
